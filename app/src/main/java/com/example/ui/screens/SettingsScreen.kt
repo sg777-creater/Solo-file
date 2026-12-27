@@ -70,6 +70,7 @@ fun SettingsScreen(
     onSetScanlines: (Boolean) -> Unit,
     onSetLightningFx: (Boolean) -> Unit,
     onSetPreviewMode: (Boolean) -> Unit,
+    onSetAutoWatch: (Boolean) -> Unit,
     onRestorePreview: () -> Unit,
     onTestSystemClick: () -> Unit,
     onTestAlert: () -> Unit,
@@ -293,6 +294,15 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text("STORAGE & SIMULATION", style = MaterialTheme.typography.labelLarge, color = ElectricCyan)
                     Spacer(modifier = Modifier.height(8.dp))
+                    SettingsToggleRow(
+                        icon = Icons.Filled.Bolt,
+                        title = "Real-Time Auto-Watch",
+                        subtitle = "Auto-detect new downloads in ${prefs.savedFolderUris.size} mounted folder(s) on resume & MediaStore events",
+                        checked = prefs.autoWatchEnabled,
+                        onCheckedChange = onSetAutoWatch,
+                        testTag = "settings_autowatch_toggle",
+                    )
+                    HorizontalDivider(color = HairlineGlow.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 8.dp))
                     SettingsToggleRow(
                         icon = Icons.Filled.VideoSettings,
                         title = "Preview Video Library Mode",

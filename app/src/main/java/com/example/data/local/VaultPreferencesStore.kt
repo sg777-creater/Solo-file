@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.SortMode
 import com.example.data.model.VaultPreferences
@@ -25,6 +26,8 @@ class VaultPreferencesStore(private val context: Context) {
         val PREVIEW_MODE = booleanPreferencesKey("preview_mode_enabled")
         val SORT_MODE = stringPreferencesKey("sort_mode")
         val VIEW_MODE = stringPreferencesKey("view_mode")
+        val SAVED_FOLDERS = stringSetPreferencesKey("saved_folder_uris")
+        val AUTO_WATCH = booleanPreferencesKey("auto_watch_enabled")
     }
 
     val preferences: Flow<VaultPreferences> = context.vaultDataStore.data.map { prefs ->
@@ -37,9 +40,11 @@ class VaultPreferencesStore(private val context: Context) {
             lightningFxEnabled = prefs[Keys.LIGHTNING_FX] ?: true,
             previewModeEnabled = prefs[Keys.PREVIEW_MODE] ?: true,
             sortMode = prefs[Keys.SORT_MODE]?.let { runCatching { SortMode.valueOf(it) }.getOrNull() }
-                ?: SortMode.RANK_DESC,
+                ?: SortMode.DATE_DESC,
             viewMode = prefs[Keys.VIEW_MODE]?.let { runCatching { ViewMode.valueOf(it) }.getOrNull() }
                 ?: ViewMode.LIST,
+            savedFolderUris = prefs[Keys.SAVED_FOLDERS] ?: emptySet(),
+            autoWatchEnabled = prefs[Keys.AUTO_WATCH] ?: true,
         )
     }
 
@@ -79,5 +84,23 @@ class VaultPreferencesStore(private val context: Context) {
 
     suspend fun setViewMode(mode: ViewMode) {
         context.vaultDataStore.edit { it[Keys.VIEW_MODE] = mode.name }
+    }
+
+    suspend fun addSavedFolderUri(uriString: String) {
+        context.vaultDataStore.edit { prefs ->
+            val current = prefs[Keys.SAVED_FOLDERS] ?: emptySet()
+            prefs[Keys.SAVED_FOLDERS] = current + uriString
+        }
+    }
+
+    suspend fun removeSavedFolderUri(uriString: String) {
+        context.vaultDataStore.edit { prefs ->
+            val current = prefs[Keys.SAVED_FOLDERS] ?: emptySet()
+            prefs[Keys.SAVED_FOLDERS] = current - uriString
+        }
+    }
+
+    suspend fun setAutoWatchEnabled(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.AUTO_WATCH] = enabled }
     }
 }

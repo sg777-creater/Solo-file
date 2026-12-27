@@ -377,6 +377,7 @@ fun VideoThumbnail(
     video: VideoItem,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 8.dp,
+    isNew: Boolean = false,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val isInspection = LocalInspectionMode.current
@@ -429,42 +430,86 @@ fun VideoThumbnail(
                 .background(
                     Brush.verticalGradient(
                         0.45f to Color.Transparent,
-                        1f to ObsidianVoid.copy(alpha = 0.82f),
+                        1f to ObsidianVoid.copy(alpha = 0.85f),
                     ),
                 ),
         )
 
-        // Format pill top-left
-        Box(
+        // Format + optional NEW badge top-left
+        Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(5.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(ObsidianVoid.copy(alpha = 0.78f))
-                .border(0.5.dp, ElectricCyan.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
-                .padding(horizontal = 5.dp, vertical = 1.dp),
+                .padding(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = video.format.ext,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                color = CyanBright,
-                fontWeight = FontWeight.Bold,
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(ObsidianVoid.copy(alpha = 0.80f))
+                    .border(0.5.dp, ElectricCyan.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    text = video.format.ext,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                    color = CyanBright,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            if (isNew) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(
+                            Brush.horizontalGradient(listOf(ShadowViolet, ElectricCyan)),
+                        )
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = "NEW",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                        color = ObsidianVoid,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+            }
         }
 
-        // Watch progress bar along very bottom edge
+        // Resume percentage badge bottom-left when partially watched
+        if (video.isResumable) {
+            val pct = (video.progressFraction * 100f).toInt().coerceIn(1, 99)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 5.dp, bottom = 7.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(ObsidianVoid.copy(alpha = 0.86f))
+                    .border(0.5.dp, ShadowViolet.copy(alpha = 0.8f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    text = "$pct%",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                    color = CyanBright,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        // Glowing Resume Playback progress bar along bottom edge
         if (video.progressFraction > 0.02f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .height(3.dp)
-                    .background(ObsidianVoid.copy(alpha = 0.65f)),
+                    .height(3.5.dp)
+                    .background(ObsidianVoid.copy(alpha = 0.72f)),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(video.progressFraction)
-                        .height(3.dp)
+                        .height(3.5.dp)
                         .background(
                             Brush.horizontalGradient(listOf(ElectricCyan, ShadowViolet)),
                         ),

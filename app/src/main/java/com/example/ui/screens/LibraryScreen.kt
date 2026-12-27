@@ -31,8 +31,10 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
@@ -71,7 +73,9 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.audio.LocalSystemSound
 import com.example.audio.SystemSound
+import com.example.data.model.LibraryViewTab
 import com.example.data.model.SortMode
+import com.example.data.model.VaultFolder
 import com.example.data.model.VaultFormatters
 import com.example.data.model.VideoFormat
 import com.example.data.model.VideoItem
@@ -94,7 +98,9 @@ import com.example.ui.theme.RankSGold
 import com.example.ui.theme.ShadowViolet
 import com.example.ui.theme.SlateGlass
 import com.example.ui.theme.SystemDanger
+import com.example.ui.theme.SystemSuccess
 import com.example.ui.theme.SystemWarning
+import java.io.File
 
 @Composable
 fun LibraryScreen(
@@ -110,11 +116,16 @@ fun LibraryScreen(
     onToggleViewMode: () -> Unit,
     onImportVideos: () -> Unit,
     onScanFolder: () -> Unit,
+    onBrowseAnyFiles: () -> Unit,
+    onRescanFolders: () -> Unit,
+    onHidePreviewClips: () -> Unit,
     onSimulateDrop: () -> Unit,
     onEnablePreviewMode: () -> Unit,
     onOpenVideo: (VideoItem) -> Unit,
     onToggleFavorite: (VideoItem) -> Unit,
     onOpenMenu: (VideoItem) -> Unit,
+    onSelectLibraryTab: (LibraryViewTab) -> Unit,
+    onSelectFolderFromTab: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val lightning = uiState.preferences.lightningFxEnabled
@@ -133,7 +144,33 @@ fun LibraryScreen(
                 lightningFxEnabled = lightning,
                 onImportVideos = onImportVideos,
                 onScanFolder = onScanFolder,
+                onBrowseAnyFiles = onBrowseAnyFiles,
                 onSimulateDrop = onSimulateDrop,
+            )
+        }
+
+        // Live Auto-Watch status bar & quick Rescan / Local-Only toggle
+        item(key = "auto_watch_banner") {
+            AutoWatchStatusStrip(
+                watcherActive = uiState.isWatcherActive && uiState.preferences.autoWatchEnabled,
+                savedFolderCount = uiState.preferences.savedFolderUris.size,
+                hasHybridItems = uiState.localCount > 0 && uiState.mockCount > 0,
+                isScanning = uiState.isScanning,
+                onMountFolder = onScanFolder,
+                onRescanFolders = onRescanFolders,
+                onHidePreviewClips = onHidePreviewClips,
+            )
+        }
+
+        // Smart Library Views: ALL VIDEOS / RECENT / FOLDERS / RESUME
+        item(key = "library_view_tabs") {
+            SmartLibraryTabBar(
+                activeTab = uiState.libraryViewTab,
+                allCount = uiState.allVideos.size,
+                recentCount = uiState.recentCount,
+                folderCount = uiState.folders.size,
+                resumeCount = uiState.resumableCount,
+                onSelectTab = onSelectLibraryTab,
             )
         }
 
@@ -188,8 +225,42 @@ fun LibraryScreen(
             }
         }
 
-        // Empty State or Video List / Grid
-        if (uiState.filteredVideos.isEmpty()) {
+        // Empty State, Inline Folders View, or Video List / Grid
+        if (uiState.libraryViewTab == LibraryViewTab.FOLDERS) {
+            if (uiState.folders.isEmpty()) {
+                item(key = "empty_folders_inline") {
+                    EmptyVaultState(
+                        hasAnyVideos = false,
+                        previewModeEnabled = uiState.preferences.previewModeEnabled,
+                        lightningFxEnabled = lightning,
+                        onClearFilters = onClearAllFilters,
+                        onImportVideos = onImportVideos,
+                        onScanFolder = onScanFolder,
+                        onEnablePreviewMode = onEnablePreviewMode,
+                    )
+                }
+            } else {
+                val folderRows = uiState.folders.chunked(columns)
+                items(folderRows, key = { row -> "fld_" + row.joinToString("_") { it.name } }) { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        rowItems.forEach { folder ->
+                            InlineFolderCard(
+                                folder = folder,
+                                lightningFxEnabled = lightning,
+                                onClick = { onSelectFolderFromTab(folder.name) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(columns - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        } else if (uiState.filteredVideos.isEmpty()) {
             item(key = "empty_state") {
                 EmptyVaultState(
                     hasAnyVideos = uiState.allVideos.isNotEmpty(),
@@ -209,8 +280,10 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     rowItems.forEach { video ->
+                        val isNew = video.id in uiState.newlyDetectedIds || video.isRecentlyAdded
                         VideoGridCard(
                             video = video,
+                            isNew = isNew,
                             lightningFxEnabled = lightning,
                             onClick = { onOpenVideo(video) },
                             onFavorite = { onToggleFavorite(video) },
@@ -225,8 +298,10 @@ fun LibraryScreen(
             }
         } else {
             items(uiState.filteredVideos, key = { it.id }) { video ->
+                val isNew = video.id in uiState.newlyDetectedIds || video.isRecentlyAdded
                 VideoListCard(
                     video = video,
+                    isNew = isNew,
                     lightningFxEnabled = lightning,
                     onClick = { onOpenVideo(video) },
                     onFavorite = { onToggleFavorite(video) },
@@ -247,6 +322,7 @@ private fun VaultHeroBanner(
     lightningFxEnabled: Boolean,
     onImportVideos: () -> Unit,
     onScanFolder: () -> Unit,
+    onBrowseAnyFiles: () -> Unit,
     onSimulateDrop: () -> Unit,
 ) {
     val isInspection = LocalInspectionMode.current
@@ -351,10 +427,10 @@ private fun VaultHeroBanner(
                     HeroStatPill(label = "S-RANK", value = uiState.sRankCount.toString(), accent = RankSGold)
                 }
 
-                // Primary action buttons
+                // Primary file access buttons (Play-Policy compliant zero-permission)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Button(
@@ -363,7 +439,7 @@ private fun VaultHeroBanner(
                             containerColor = ElectricCyan,
                             contentColor = ObsidianVoid,
                         ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
@@ -373,26 +449,39 @@ private fun VaultHeroBanner(
                             CircularProgressIndicator(
                                 color = ObsidianVoid,
                                 strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(15.dp),
                             )
                         } else {
-                            Icon(Icons.Filled.AddToPhotos, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.AddToPhotos, contentDescription = null, modifier = Modifier.size(15.dp))
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("IMPORT", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("PICK", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
 
                     OutlinedButton(
                         onClick = onScanFolder,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
                             .testTag("scan_folder_button"),
                     ) {
-                        Icon(Icons.Filled.CreateNewFolder, contentDescription = null, tint = CyanBright, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("FOLDER", style = MaterialTheme.typography.labelMedium, color = CyanBright, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Filled.CreateNewFolder, contentDescription = null, tint = CyanBright, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("FOLDER", style = MaterialTheme.typography.labelSmall, color = CyanBright, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+
+                    OutlinedButton(
+                        onClick = onBrowseAnyFiles,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("browse_any_file_button"),
+                    ) {
+                        Icon(Icons.Filled.InsertDriveFile, contentDescription = null, tint = HoloWhite, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("FILES", style = MaterialTheme.typography.labelSmall, color = HoloWhite, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
 
                     IconButton(
@@ -613,6 +702,7 @@ private fun FilterChipsStrip(
 @Composable
 private fun VideoListCard(
     video: VideoItem,
+    isNew: Boolean,
     lightningFxEnabled: Boolean,
     onClick: () -> Unit,
     onFavorite: () -> Unit,
@@ -623,11 +713,11 @@ private fun VideoListCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("video_card_${video.id}"),
-        primaryColor = accent,
-        secondaryColor = ShadowViolet,
-        animateLightning = lightningFxEnabled && video.rank.weight >= VideoRank.A.weight,
+        primaryColor = if (isNew) ShadowViolet else accent,
+        secondaryColor = if (isNew) ElectricCyan else ShadowViolet,
+        animateLightning = lightningFxEnabled && (isNew || video.rank.weight >= VideoRank.A.weight),
         showReticles = video.rank == VideoRank.S,
-        strokeWidth = if (video.rank == VideoRank.S) 1.5.dp else 1.dp,
+        strokeWidth = if (video.rank == VideoRank.S || isNew) 1.5.dp else 1.dp,
         onClick = onClick,
     ) {
         Row(
@@ -641,7 +731,7 @@ private fun VideoListCard(
                     .width(126.dp)
                     .aspectRatio(16f / 9f),
             ) {
-                VideoThumbnail(video = video, modifier = Modifier.fillMaxSize())
+                VideoThumbnail(video = video, isNew = isNew, modifier = Modifier.fillMaxSize())
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -737,6 +827,7 @@ private fun VideoListCard(
 @Composable
 private fun VideoGridCard(
     video: VideoItem,
+    isNew: Boolean,
     lightningFxEnabled: Boolean,
     onClick: () -> Unit,
     onFavorite: () -> Unit,
@@ -745,9 +836,9 @@ private fun VideoGridCard(
 ) {
     LightningBorderCard(
         modifier = modifier.testTag("video_grid_card_${video.id}"),
-        primaryColor = video.rank.accentColor(),
-        secondaryColor = ShadowViolet,
-        animateLightning = lightningFxEnabled && video.rank == VideoRank.S,
+        primaryColor = if (isNew) ShadowViolet else video.rank.accentColor(),
+        secondaryColor = if (isNew) ElectricCyan else ShadowViolet,
+        animateLightning = lightningFxEnabled && (isNew || video.rank == VideoRank.S),
         showReticles = video.rank == VideoRank.S,
         onClick = onClick,
     ) {
@@ -757,7 +848,7 @@ private fun VideoGridCard(
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f),
             ) {
-                VideoThumbnail(video = video, modifier = Modifier.fillMaxSize())
+                VideoThumbnail(video = video, isNew = isNew, modifier = Modifier.fillMaxSize())
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)

@@ -18,6 +18,7 @@ import java.security.MessageDigest
 /**
  * Play-Policy compliant local video scanner using Android Photo Picker and
  * Storage Access Framework (OpenDocumentTree). Never requests broad storage permissions.
+ * Supports MP4, MKV, MOV, AVI, WEBM, and FLV including nested WhatsApp/Telegram/SD folders.
  */
 class LocalVideoScanner(private val context: Context) {
     private val thumbDir: File by lazy {
@@ -81,7 +82,7 @@ class LocalVideoScanner(private val context: Context) {
         depth: Int,
         out: MutableList<VideoItem>,
     ) {
-        if (depth > 3 || out.size >= 250) return
+        if (depth > 5 || out.size >= 500) return
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -107,8 +108,14 @@ class LocalVideoScanner(private val context: Context) {
                     val modified = if (modIdx >= 0) cursor.getLong(modIdx) else System.currentTimeMillis()
 
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        walkTree(treeUri, docId, name, depth + 1, out)
-                    } else if (isSupportedVideo(name, mime)) {
+                        if (!name.startsWith(".") || name.equals(".statuses", ignoreCase = true)) {
+                            walkTree(treeUri, docId, name, depth + 1, out)
+                        }
+                    } else if (!name.endsWith(".part", ignoreCase = true) &&
+                        !name.endsWith(".tmp", ignoreCase = true) &&
+                        !name.startsWith(".pending-", ignoreCase = true) &&
+                        isSupportedVideo(name, mime)
+                    ) {
                         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                         inspectVideoUri(
                             uri = docUri,

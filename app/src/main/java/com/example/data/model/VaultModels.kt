@@ -40,10 +40,12 @@ enum class VideoFormat(val ext: String) {
     MP4("MP4"),
     MKV("MKV"),
     MOV("MOV"),
-    AVI("AVI");
+    AVI("AVI"),
+    WEBM("WEBM"),
+    FLV("FLV");
 
     companion object {
-        val supportedExtensions = setOf("mp4", "mkv", "mov", "avi")
+        val supportedExtensions = setOf("mp4", "mkv", "mov", "avi", "webm", "flv")
 
         fun fromFileNameOrMime(fileName: String, mimeType: String?): VideoFormat {
             val lower = fileName.lowercase(Locale.ROOT)
@@ -51,6 +53,8 @@ enum class VideoFormat(val ext: String) {
                 lower.endsWith(".mkv") || mimeType?.contains("matroska") == true -> MKV
                 lower.endsWith(".mov") || mimeType?.contains("quicktime") == true -> MOV
                 lower.endsWith(".avi") || mimeType?.contains("x-msvideo") == true -> AVI
+                lower.endsWith(".webm") || mimeType?.contains("webm") == true -> WEBM
+                lower.endsWith(".flv") || mimeType?.contains("x-flv") == true -> FLV
                 else -> MP4
             }
         }
@@ -58,6 +62,7 @@ enum class VideoFormat(val ext: String) {
 }
 
 enum class NotificationType(val prefix: String) {
+    ACQUIRED("NEW VIDEO ACQUIRED"),
     DETECTED("NEW VIDEO DETECTED"),
     OPENED("GATE STREAM OPENED"),
     RENAMED("ARTIFACT RENAMED"),
@@ -65,6 +70,13 @@ enum class NotificationType(val prefix: String) {
     DOWNLOADED("DOWNLOAD ACQUIRED"),
     SCAN("VAULT SCAN COMPLETE"),
     SYSTEM("SYSTEM PROTOCOL"),
+}
+
+enum class LibraryViewTab(val label: String) {
+    ALL("ALL VIDEOS"),
+    RECENT("RECENT"),
+    FOLDERS("FOLDERS"),
+    RESUME("RESUME"),
 }
 
 enum class SortMode(val label: String) {
@@ -121,6 +133,12 @@ data class VideoItem(
         get() = if (durationMs > 0L) {
             (lastPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
         } else 0f
+
+    val isResumable: Boolean
+        get() = progressFraction in 0.02f..0.96f
+
+    val isRecentlyAdded: Boolean
+        get() = (System.currentTimeMillis() - dateAddedMs) in 0L..(24L * 60L * 60L * 1000L)
 }
 
 data class VaultFolder(
@@ -150,8 +168,10 @@ data class VaultPreferences(
     val scanlinesEnabled: Boolean = true,
     val lightningFxEnabled: Boolean = true,
     val previewModeEnabled: Boolean = true,
-    val sortMode: SortMode = SortMode.RANK_DESC,
+    val sortMode: SortMode = SortMode.DATE_DESC,
     val viewMode: ViewMode = ViewMode.LIST,
+    val savedFolderUris: Set<String> = emptySet(),
+    val autoWatchEnabled: Boolean = true,
 )
 
 object VaultFormatters {

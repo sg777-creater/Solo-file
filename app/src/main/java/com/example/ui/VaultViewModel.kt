@@ -11,8 +11,10 @@ import com.example.data.local.MockVaultLibrary
 import com.example.data.local.SystemLogEntity
 import com.example.data.local.VaultDatabase
 import com.example.data.local.VaultPreferencesStore
+import com.example.data.local.VideoAutoWatcher
 import com.example.data.local.toDomain
 import com.example.data.local.toEntity
+import com.example.data.model.LibraryViewTab
 import com.example.data.model.NotificationType
 import com.example.data.model.SortMode
 import com.example.data.model.SystemNotificationEvent
@@ -46,12 +48,17 @@ data class VaultUiState(
     val isScanning: Boolean = false,
     val activeNotification: SystemNotificationEvent? = null,
     val playingVideo: VideoItem? = null,
+    val libraryViewTab: LibraryViewTab = LibraryViewTab.ALL,
+    val newlyDetectedIds: Set<String> = emptySet(),
+    val isWatcherActive: Boolean = false,
 ) {
     val totalSizeBytes: Long get() = allVideos.sumOf { it.sizeBytes }
     val sRankCount: Int get() = allVideos.count { it.rank == VideoRank.S }
     val localCount: Int get() = allVideos.count { !it.isMock }
     val mockCount: Int get() = allVideos.count { it.isMock }
     val hasMockOnly: Boolean get() = allVideos.isNotEmpty() && allVideos.all { it.isMock }
+    val resumableCount: Int get() = allVideos.count { it.isResumable }
+    val recentCount: Int get() = allVideos.count { it.isRecentlyAdded || it.id in newlyDetectedIds }
 }
 
 private data class FilterState(
@@ -74,7 +81,17 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val isScanning = MutableStateFlow(false)
     private val activeNotification = MutableStateFlow<SystemNotificationEvent?>(null)
     private val playingVideoId = MutableStateFlow<String?>(null)
+    private val libraryViewTab = MutableStateFlow(LibraryViewTab.ALL)
+    private val newlyDetectedIds = MutableStateFlow<Set<String>>(emptySet())
+    private val isWatcherActive = MutableStateFlow(false)
     private var simulatedDropCounter = 0
+    private var scanInFlight = false
+
+    private val autoWatcher = VideoAutoWatcher(application) {
+        if (uiState.value.preferences.autoWatchEnabled) {
+            rescanSavedFolders(silentIfNoNew = true)
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -82,12 +99,19 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 soundEngine.isMuted = prefs.isMuted
                 soundEngine.volume = prefs.sfxVolume
                 soundEngine.hapticsEnabled = prefs.hapticsEnabled
+                if (prefs.autoWatchEnabled) {
+                    autoWatcher.syncObservedFolders(prefs.savedFolderUris)
+                    isWatcherActive.value = true
+                } else {
+                    autoWatcher.stop()
+                    isWatcherActive.value = false
+                }
             }
         }
         viewModelScope.launch {
             val prefs = prefsStore.preferences.first()
             val existing = videoDao.getAll()
-            if (existing.isEmpty() && prefs.previewModeEnabled) {
+            if (existing.isEmpty() && prefs.previewModeEnabled && prefs.savedFolderUris.isEmpty()) {
                 seedMockLibrary(notify = true)
             } else if (existing.isNotEmpty()) {
                 val top = existing.map { it.toDomain() }.maxByOrNull { it.rank.weight }
@@ -99,7 +123,34 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     sound = SystemSound.NOTIFICATION,
                 )
             }
+            // Automatically refresh any user-granted SAF folders for newly downloaded videos
+            if (prefs.savedFolderUris.isNotEmpty()) {
+                rescanSavedFolders(silentIfNoNew = true)
+            }
         }
+    }
+
+    private data class RuntimeState(
+        val scanning: Boolean,
+        val popup: SystemNotificationEvent?,
+        val activePlayId: String?,
+        val viewTab: LibraryViewTab,
+        val newIds: Set<String>,
+        val watcherActive: Boolean,
+    )
+
+    private val runtimeFlow = combine(
+        combine(isScanning, activeNotification, playingVideoId) { s, n, p -> Triple(s, n, p) },
+        combine(libraryViewTab, newlyDetectedIds, isWatcherActive) { t, ids, w -> Triple(t, ids, w) },
+    ) { first, second ->
+        RuntimeState(
+            scanning = first.first,
+            popup = first.second,
+            activePlayId = first.third,
+            viewTab = second.first,
+            newIds = second.second,
+            watcherActive = second.third,
+        )
     }
 
     val uiState: StateFlow<VaultUiState> = combine(
@@ -107,12 +158,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         logDao.observeLogs().map { list -> list.map { it.toDomain() } },
         prefsStore.preferences,
         filters,
-        combine(isScanning, activeNotification, playingVideoId) { s, n, p -> Triple(s, n, p) },
+        runtimeFlow,
     ) { videos, logs, prefs, filter, runtime ->
-        val (scanning, popup, activePlayId) = runtime
         val scopedVideos = if (prefs.previewModeEnabled) videos else videos.filterNot { it.isMock }
         val filtered = scopedVideos
             .asSequence()
+            .filter { item ->
+                when (runtime.viewTab) {
+                    LibraryViewTab.RECENT -> item.isRecentlyAdded || item.id in runtime.newIds
+                    LibraryViewTab.RESUME -> item.isResumable
+                    else -> true
+                }
+            }
             .filter { item ->
                 filter.selectedFolder == null || item.folderName.equals(filter.selectedFolder, ignoreCase = true)
             }
@@ -131,14 +188,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             .let { seq ->
-                when (prefs.sortMode) {
-                    SortMode.DATE_DESC -> seq.sortedByDescending { it.dateAddedMs }
-                    SortMode.RANK_DESC -> seq.sortedWith(
-                        compareByDescending<VideoItem> { it.rank.weight }.thenByDescending { it.sizeBytes },
-                    )
-                    SortMode.SIZE_DESC -> seq.sortedByDescending { it.sizeBytes }
-                    SortMode.DURATION_DESC -> seq.sortedByDescending { it.durationMs }
-                    SortMode.NAME_ASC -> seq.sortedBy { it.title.lowercase() }
+                if (runtime.viewTab == LibraryViewTab.RECENT) {
+                    seq.sortedByDescending { it.dateAddedMs }
+                } else {
+                    when (prefs.sortMode) {
+                        SortMode.DATE_DESC -> seq.sortedByDescending { it.dateAddedMs }
+                        SortMode.RANK_DESC -> seq.sortedWith(
+                            compareByDescending<VideoItem> { it.rank.weight }.thenByDescending { it.sizeBytes },
+                        )
+                        SortMode.SIZE_DESC -> seq.sortedByDescending { it.sizeBytes }
+                        SortMode.DURATION_DESC -> seq.sortedByDescending { it.durationMs }
+                        SortMode.NAME_ASC -> seq.sortedBy { it.title.lowercase() }
+                    }
                 }
             }
             .toList()
@@ -170,15 +231,44 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             selectedRank = filter.selectedRank,
             selectedFormat = filter.selectedFormat,
             favoritesOnly = filter.favoritesOnly,
-            isScanning = scanning,
-            activeNotification = popup,
-            playingVideo = activePlayId?.let { id -> scopedVideos.firstOrNull { it.id == id } },
+            isScanning = runtime.scanning,
+            activeNotification = runtime.popup,
+            playingVideo = runtime.activePlayId?.let { id -> scopedVideos.firstOrNull { it.id == id } },
+            libraryViewTab = runtime.viewTab,
+            newlyDetectedIds = runtime.newIds,
+            isWatcherActive = runtime.watcherActive,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = VaultUiState(),
     )
+
+    override fun onCleared() {
+        autoWatcher.stop()
+        super.onCleared()
+    }
+
+    fun onAppResumed() {
+        viewModelScope.launch {
+            val prefs = prefsStore.preferences.first()
+            if (prefs.autoWatchEnabled && prefs.savedFolderUris.isNotEmpty()) {
+                rescanSavedFolders(silentIfNoNew = true)
+            }
+        }
+    }
+
+    fun selectLibraryViewTab(tab: LibraryViewTab) {
+        soundEngine.play(SystemSound.SELECT)
+        libraryViewTab.value = tab
+    }
+
+    fun setAutoWatchEnabled(enabled: Boolean) {
+        soundEngine.play(SystemSound.SELECT)
+        viewModelScope.launch {
+            prefsStore.setAutoWatchEnabled(enabled)
+        }
+    }
 
     fun updateSearch(query: String) {
         filters.value = filters.value.copy(searchQuery = query)
@@ -333,20 +423,42 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun mergeAndUpsert(items: List<VideoItem>): List<VideoItem> {
+        val existingById = videoDao.getAll().associateBy { it.id }
+        val newlyAdded = mutableListOf<VideoItem>()
+        val merged = items.map { item ->
+            val prev = existingById[item.id]
+            if (prev == null) {
+                newlyAdded.add(item)
+                item.toEntity()
+            } else {
+                item.copy(
+                    lastPositionMs = prev.lastPositionMs,
+                    isFavorite = prev.isFavorite,
+                ).toEntity()
+            }
+        }
+        videoDao.upsertAll(merged)
+        return newlyAdded
+    }
+
     fun importVideoUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             isScanning.value = true
             val scanned = scanner.scanUris(uris, defaultFolder = "Imported")
             if (scanned.isNotEmpty()) {
-                videoDao.upsertAll(scanned.map { it.toEntity() })
-                val top = scanned.maxByOrNull { it.rank.weight }
+                val newlyAdded = mergeAndUpsert(scanned)
+                if (newlyAdded.isNotEmpty()) {
+                    newlyDetectedIds.value = newlyDetectedIds.value + newlyAdded.map { it.id }
+                }
+                val top = (newlyAdded.ifEmpty { scanned }).maxByOrNull { it.rank.weight }
                 emitNotification(
-                    type = NotificationType.DETECTED,
-                    headline = if (scanned.size == 1) scanned.first().title else "${scanned.size} Videos Imported",
+                    type = NotificationType.ACQUIRED,
+                    headline = if (scanned.size == 1) scanned.first().title else "${scanned.size} Videos Acquired",
                     message = if (scanned.size == 1) {
                         val v = scanned.first()
-                        "${v.format.ext} • ${v.resolutionLabel} • ${VaultFormatters.formatBytes(v.sizeBytes)} indexed."
+                        "${v.format.ext} • ${v.resolutionLabel} • ${VaultFormatters.formatBytes(v.sizeBytes)} added to vault."
                     } else {
                         "Added ${scanned.size} local video file(s) via zero-permission picker."
                     },
@@ -361,22 +473,30 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun scanFolderTree(treeUri: Uri) {
         viewModelScope.launch {
             isScanning.value = true
+            prefsStore.addSavedFolderUri(treeUri.toString())
             val scanned = scanner.scanDocumentTree(treeUri)
             if (scanned.isNotEmpty()) {
-                videoDao.upsertAll(scanned.map { it.toEntity() })
-                val top = scanned.maxByOrNull { it.rank.weight }
+                val newlyAdded = mergeAndUpsert(scanned)
+                if (newlyAdded.isNotEmpty()) {
+                    newlyDetectedIds.value = newlyDetectedIds.value + newlyAdded.map { it.id }
+                }
+                val top = (newlyAdded.ifEmpty { scanned }).maxByOrNull { it.rank.weight }
                 emitNotification(
-                    type = NotificationType.SCAN,
-                    headline = "Folder Indexed: ${scanned.size} Videos",
-                    message = "MP4/MKV/MOV/AVI scan complete. Highest aura: ${top?.rank?.label ?: "E-RANK"}.",
+                    type = if (newlyAdded.isNotEmpty()) NotificationType.ACQUIRED else NotificationType.SCAN,
+                    headline = if (newlyAdded.isNotEmpty()) {
+                        "${newlyAdded.size} New Video(s) Acquired"
+                    } else {
+                        "Folder Indexed: ${scanned.size} Videos"
+                    },
+                    message = "Watching folder in real time for MP4/MKV/MOV/AVI/WEBM/FLV. Highest aura: ${top?.rank?.label ?: "E-RANK"}.",
                     rank = top?.rank,
                     sound = if (top?.rank == VideoRank.S) SystemSound.RANK_UP else SystemSound.SCAN_COMPLETE,
                 )
             } else {
                 emitNotification(
                     type = NotificationType.SCAN,
-                    headline = "No Supported Videos Found",
-                    message = "Selected folder contained no MP4, MKV, MOV, or AVI files.",
+                    headline = "Folder Mounted (Auto-Watch Active)",
+                    message = "No supported videos yet. New MP4, MKV, MOV, AVI, WEBM, or FLV downloads will trigger instant alerts.",
                     rank = null,
                     sound = SystemSound.NOTIFICATION,
                 )
@@ -385,13 +505,85 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun rescanSavedFolders(silentIfNoNew: Boolean = false) {
+        if (scanInFlight) return
+        viewModelScope.launch {
+            val savedUris = prefsStore.preferences.first().savedFolderUris
+            if (savedUris.isEmpty()) return@launch
+            scanInFlight = true
+            isScanning.value = true
+            var totalFound = 0
+            val newlyAdded = mutableListOf<VideoItem>()
+
+            try {
+                savedUris.forEach { uriStr ->
+                    val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return@forEach
+                    val items = runCatching { scanner.scanDocumentTree(uri) }.getOrDefault(emptyList())
+                    if (items.isNotEmpty()) {
+                        newlyAdded += mergeAndUpsert(items)
+                        totalFound += items.size
+                    }
+                }
+            } finally {
+                isScanning.value = false
+                scanInFlight = false
+            }
+
+            if (newlyAdded.isNotEmpty()) {
+                newlyDetectedIds.value = newlyDetectedIds.value + newlyAdded.map { it.id }
+                val top = newlyAdded.maxByOrNull { it.rank.weight }
+                val first = newlyAdded.first()
+                emitNotification(
+                    type = NotificationType.ACQUIRED,
+                    headline = if (newlyAdded.size == 1) first.title else "${newlyAdded.size} New Video(s) Acquired",
+                    message = if (newlyAdded.size == 1) {
+                        "Detected in ${first.folderName} • ${first.format.ext} • ${first.resolutionLabel}. Ready to stream."
+                    } else {
+                        "Auto-detected in ${savedUris.size} watched folder(s). Pinned with NEW badge at top."
+                    },
+                    rank = top?.rank,
+                    sound = if (top?.rank == VideoRank.S) SystemSound.RANK_UP else SystemSound.NOTIFICATION,
+                )
+            } else if (!silentIfNoNew) {
+                emitNotification(
+                    type = NotificationType.SCAN,
+                    headline = "Sync Complete ($totalFound Videos)",
+                    message = "All ${savedUris.size} watched folder(s) are up to date.",
+                    rank = VideoRank.B,
+                    sound = SystemSound.SCAN_COMPLETE,
+                )
+            }
+        }
+    }
+
+    fun handleExternalVideoIntent(uri: Uri) {
+        viewModelScope.launch {
+            isScanning.value = true
+            val scanned = scanner.scanUris(listOf(uri), defaultFolder = "Opened Files")
+            val target = scanned.firstOrNull()
+            isScanning.value = false
+            if (target != null) {
+                mergeAndUpsert(listOf(target))
+                playingVideoId.value = target.id
+                emitNotification(
+                    type = NotificationType.OPENED,
+                    headline = target.title,
+                    message = "Opened external ${target.format.ext} (${target.resolutionLabel}) inside Shadow Vault.",
+                    rank = target.rank,
+                    sound = SystemSound.PLAY_START,
+                )
+            }
+        }
+    }
+
     fun simulateDownloadDetected() {
         viewModelScope.launch {
             prefsStore.setPreviewModeEnabled(true)
             val drop = MockVaultLibrary.createSimulatedDownload(simulatedDropCounter++)
             videoDao.upsert(drop.toEntity())
+            newlyDetectedIds.value = newlyDetectedIds.value + drop.id
             emitNotification(
-                type = NotificationType.DOWNLOADED,
+                type = NotificationType.ACQUIRED,
                 headline = drop.title,
                 message = "New ${drop.format.ext} (${drop.resolutionLabel} • ${VaultFormatters.formatBytes(drop.sizeBytes)}) captured in ${drop.folderName}.",
                 rank = drop.rank,
@@ -401,6 +593,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openVideo(video: VideoItem) {
+        newlyDetectedIds.value = newlyDetectedIds.value - video.id
         playingVideoId.value = video.id
         emitNotification(
             type = NotificationType.OPENED,
@@ -409,6 +602,19 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             rank = video.rank,
             sound = SystemSound.PLAY_START,
         )
+    }
+
+    fun playAdjacentVideo(delta: Int, currentPositionMs: Long) {
+        val currentId = playingVideoId.value ?: return
+        updatePlaybackProgress(currentId, currentPositionMs)
+        val playlist = uiState.value.filteredVideos.ifEmpty { uiState.value.allVideos }
+        if (playlist.size <= 1) return
+        val idx = playlist.indexOfFirst { it.id == currentId }
+        val nextIdx = if (idx < 0) 0 else (idx + delta + playlist.size) % playlist.size
+        val next = playlist[nextIdx]
+        newlyDetectedIds.value = newlyDetectedIds.value - next.id
+        playingVideoId.value = next.id
+        soundEngine.play(SystemSound.PLAY_START)
     }
 
     fun closePlayer() {

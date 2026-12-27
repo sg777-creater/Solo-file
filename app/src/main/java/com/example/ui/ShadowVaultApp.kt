@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audio.LocalSystemSound
 import com.example.audio.SystemSound
+import com.example.data.model.LibraryViewTab
 import com.example.data.model.VideoItem
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.MoveFolderDialog
@@ -87,7 +88,10 @@ enum class VaultTab(
 }
 
 @Composable
-fun ShadowVaultApp(viewModel: VaultViewModel) {
+fun ShadowVaultApp(
+    viewModel: VaultViewModel,
+    isInPipMode: Boolean = false,
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var activeTab by remember { mutableStateOf(VaultTab.LIBRARY) }
 
@@ -124,6 +128,15 @@ fun ShadowVaultApp(viewModel: VaultViewModel) {
         }
     }
 
+    // Play-Policy compliant SAF file browser (finds .mkv, .avi, .mov, .mp4 even when Photo Picker hides them)
+    val anyFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importVideoUris(uris)
+        }
+    }
+
     // Back from secondary tabs returns to Library first
     if (uiState.playingVideo == null && activeTab != VaultTab.LIBRARY) {
         BackHandler {
@@ -148,13 +161,18 @@ fun ShadowVaultApp(viewModel: VaultViewModel) {
     Box(modifier = Modifier.fillMaxSize()) {
         val currentPlaying = uiState.playingVideo
         if (currentPlaying != null) {
+            val playlistSize = uiState.filteredVideos.ifEmpty { uiState.allVideos }.size
             VideoPlayerScreen(
                 video = currentPlaying,
                 scanlinesEnabled = uiState.preferences.scanlinesEnabled,
+                isInPipMode = isInPipMode,
+                canNavigatePlaylist = playlistSize > 1,
                 onBack = { pos ->
                     viewModel.updatePlaybackProgress(currentPlaying.id, pos)
                     viewModel.closePlayer()
                 },
+                onPreviousVideo = { pos -> viewModel.playAdjacentVideo(-1, pos) },
+                onNextVideo = { pos -> viewModel.playAdjacentVideo(1, pos) },
                 onShowInfo = {
                     viewModel.soundEngine.play(SystemSound.SCREEN_OPEN)
                     infoVideo = currentPlaying
@@ -180,6 +198,14 @@ fun ShadowVaultApp(viewModel: VaultViewModel) {
                                 onToggleViewMode = viewModel::toggleViewMode,
                                 onImportVideos = launchImport,
                                 onScanFolder = launchFolderScan,
+                                onBrowseAnyFiles = {
+                                    viewModel.soundEngine.play(SystemSound.SCREEN_OPEN)
+                                    anyFileLauncher.launch(
+                                        arrayOf("video/*", "application/x-matroska", "video/webm", "video/x-flv"),
+                                    )
+                                },
+                                onRescanFolders = { viewModel.rescanSavedFolders(silentIfNoNew = false) },
+                                onHidePreviewClips = { viewModel.setPreviewModeEnabled(false) },
                                 onSimulateDrop = viewModel::simulateDownloadDetected,
                                 onEnablePreviewMode = { viewModel.setPreviewModeEnabled(true) },
                                 onOpenVideo = viewModel::openVideo,
@@ -187,6 +213,11 @@ fun ShadowVaultApp(viewModel: VaultViewModel) {
                                 onOpenMenu = {
                                     viewModel.soundEngine.play(SystemSound.SCREEN_OPEN)
                                     actionVideo = it
+                                },
+                                onSelectLibraryTab = viewModel::selectLibraryViewTab,
+                                onSelectFolderFromTab = { folder ->
+                                    viewModel.selectFolder(folder)
+                                    viewModel.selectLibraryViewTab(LibraryViewTab.ALL)
                                 },
                                 modifier = bodyModifier,
                             )
@@ -228,6 +259,7 @@ fun ShadowVaultApp(viewModel: VaultViewModel) {
                                 onSetScanlines = viewModel::setScanlinesEnabled,
                                 onSetLightningFx = viewModel::setLightningFxEnabled,
                                 onSetPreviewMode = viewModel::setPreviewModeEnabled,
+                                onSetAutoWatch = viewModel::setAutoWatchEnabled,
                                 onRestorePreview = viewModel::restorePreviewLibrary,
                                 onTestSystemClick = viewModel::testSystemClick,
                                 onTestAlert = viewModel::triggerTestAlert,
@@ -342,14 +374,16 @@ fun ShadowVaultApp(viewModel: VaultViewModel) {
             }
         }
 
-        // Full-screen stormy holographic [SYSTEM NOTIFICATION] modal overlay
-        SystemNotificationPopup(
-            event = uiState.activeNotification,
-            lightningFxEnabled = uiState.preferences.lightningFxEnabled,
-            scanlinesEnabled = uiState.preferences.scanlinesEnabled,
-            onDismiss = viewModel::dismissNotification,
-            modifier = Modifier.fillMaxSize(),
-        )
+        // Full-screen stormy holographic [SYSTEM NOTIFICATION] modal overlay (hidden inside PiP window)
+        if (!isInPipMode) {
+            SystemNotificationPopup(
+                event = uiState.activeNotification,
+                lightningFxEnabled = uiState.preferences.lightningFxEnabled,
+                scanlinesEnabled = uiState.preferences.scanlinesEnabled,
+                onDismiss = viewModel::dismissNotification,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 
     // Holographic Action / Edit / Move / Delete / Telemetry Modals
