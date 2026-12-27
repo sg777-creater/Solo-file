@@ -1,0 +1,6 @@
+{
+  "name": "Shadow Vault",
+  "description": "Holographic dark-fantasy local video file manager with rank badges, lightning borders, system notifications, and built-in playback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
