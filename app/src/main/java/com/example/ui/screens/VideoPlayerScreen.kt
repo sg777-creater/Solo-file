@@ -127,6 +127,7 @@ import com.example.audio.LocalSystemSound
 import com.example.audio.SystemSound
 import com.example.data.model.VaultFormatters
 import com.example.data.model.VideoItem
+import com.example.data.model.VideoTitleFormatter
 import com.example.ui.components.RankBadge
 import com.example.ui.components.ScanlineOverlay
 import com.example.ui.components.accentColor
@@ -772,6 +773,14 @@ fun VideoPlayerScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to library", tint = HoloWhite)
                     }
                     Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = VideoTitleFormatter.displayTitle(video),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = HoloWhite,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -797,14 +806,6 @@ fun VideoPlayerScreen(
                                 )
                             }
                         }
-                        Text(
-                            text = video.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = HoloWhite,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                     IconButton(
                         onClick = {

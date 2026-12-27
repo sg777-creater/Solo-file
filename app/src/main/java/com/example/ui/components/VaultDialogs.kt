@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.data.model.VaultFormatters
 import com.example.data.model.VideoItem
+import com.example.data.model.VideoTitleFormatter
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.HairlineGlow
 import com.example.ui.theme.HoloSilver
@@ -78,6 +79,13 @@ fun VideoActionSheetDialog(
                     .fillMaxWidth()
                     .padding(18.dp),
             ) {
+                Text(
+                    text = VideoTitleFormatter.displayTitle(video),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = HoloWhite,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RankBadge(rank = video.rank, compact = true)
                     Spacer(modifier = Modifier.width(8.dp))
@@ -87,13 +95,6 @@ fun VideoActionSheetDialog(
                         color = HoloSilver,
                     )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = video.title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = HoloWhite,
-                    fontWeight = FontWeight.Bold,
-                )
                 Spacer(modifier = Modifier.height(12.dp))
                 HorizontalDivider(color = HairlineGlow.copy(alpha = 0.6f))
                 Spacer(modifier = Modifier.height(6.dp))
@@ -142,7 +143,7 @@ fun RenameVideoDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
-    var name by remember(video.id) { mutableStateOf(video.title) }
+    var name by remember(video.id) { mutableStateOf(VideoTitleFormatter.displayTitle(video)) }
     Dialog(onDismissRequest = onDismiss) {
         LightningBorderCard(
             primaryColor = ElectricCyan,

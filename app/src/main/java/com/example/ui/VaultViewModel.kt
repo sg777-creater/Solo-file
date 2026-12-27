@@ -24,6 +24,7 @@ import com.example.data.model.VaultPreferences
 import com.example.data.model.VideoFormat
 import com.example.data.model.VideoItem
 import com.example.data.model.VideoRank
+import com.example.data.model.VideoTitleFormatter
 import com.example.data.model.ViewMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -114,11 +115,28 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             if (existing.isEmpty() && prefs.previewModeEnabled && prefs.savedFolderUris.isEmpty()) {
                 seedMockLibrary(notify = true)
             } else if (existing.isNotEmpty()) {
+                // Upgrade any previously stored numeric/timestamp titles to clean readable movie names
+                val repaired = existing.mapNotNull { entity ->
+                    val domain = entity.toDomain()
+                    val cleaned = when {
+                        domain.isMock && domain.id == "mock_gate_briefing_sd" && domain.title.endsWith("04") -> "Guild Briefing Tape"
+                        domain.isMock && domain.title.contains(" #") -> domain.title.replace(Regex("\\s*#\\d+$"), "").trim()
+                        VideoTitleFormatter.isNumericOrGeneratedTitle(domain.title) -> VideoTitleFormatter.displayTitle(domain)
+                        else -> null
+                    }
+                    if (cleaned != null && cleaned != entity.title) {
+                        entity.copy(title = cleaned)
+                    } else null
+                }
+                if (repaired.isNotEmpty()) {
+                    videoDao.upsertAll(repaired)
+                }
+
                 val top = existing.map { it.toDomain() }.maxByOrNull { it.rank.weight }
                 emitNotification(
                     type = NotificationType.SYSTEM,
                     headline = "Shadow Vault Synchronized",
-                    message = "${existing.size} video artifact(s) indexed. Ready for playback.",
+                    message = "${existing.size} movie(s) ready with clean titles.",
                     rank = top?.rank,
                     sound = SystemSound.NOTIFICATION,
                 )
@@ -432,7 +450,13 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 newlyAdded.add(item)
                 item.toEntity()
             } else {
+                val keepTitle = if (!VideoTitleFormatter.isNumericOrGeneratedTitle(prev.title)) {
+                    prev.title
+                } else {
+                    item.title
+                }
                 item.copy(
+                    title = keepTitle,
                     lastPositionMs = prev.lastPositionMs,
                     isFavorite = prev.isFavorite,
                 ).toEntity()

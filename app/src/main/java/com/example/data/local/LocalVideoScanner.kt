@@ -6,9 +6,11 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.example.data.model.VideoFormat
 import com.example.data.model.VideoItem
+import com.example.data.model.VideoTitleFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -159,6 +161,7 @@ class LocalVideoScanner(private val context: Context) {
         fallbackModified: Long = System.currentTimeMillis(),
     ): VideoItem? {
         var displayName = fallbackName
+        var mediaStoreTitle: String? = null
         var sizeBytes = fallbackSize
         if (displayName == null || sizeBytes <= 0L) {
             runCatching {
@@ -179,14 +182,40 @@ class LocalVideoScanner(private val context: Context) {
             }
         }
 
-        val resolvedFileName = displayName ?: "captured_${System.currentTimeMillis()}.mp4"
+        // If display name is missing or looks numeric (common with Photo Picker), try MediaStore.Video TITLE
+        if (displayName.isNullOrBlank() || VideoTitleFormatter.isNumericOrGeneratedTitle(displayName)) {
+            runCatching {
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(MediaStore.Video.Media.TITLE, MediaStore.Video.Media.DISPLAY_NAME),
+                    null,
+                    null,
+                    null,
+                )?.use { c ->
+                    if (c.moveToFirst()) {
+                        val titleCol = c.getColumnIndex(MediaStore.Video.Media.TITLE)
+                        val dispCol = c.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+                        if (titleCol >= 0) {
+                            mediaStoreTitle = c.getString(titleCol)?.takeIf { it.isNotBlank() }
+                        }
+                        if (dispCol >= 0) {
+                            val storeDisp = c.getString(dispCol)?.takeIf { it.isNotBlank() }
+                            if (!storeDisp.isNullOrBlank() && !VideoTitleFormatter.isNumericOrGeneratedTitle(storeDisp)) {
+                                displayName = storeDisp
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         val resolvedMime = fallbackMime ?: runCatching { context.contentResolver.getType(uri) }.getOrNull()
-        val format = VideoFormat.fromFileNameOrMime(resolvedFileName, resolvedMime)
-        val title = resolvedFileName.substringBeforeLast('.').ifBlank { resolvedFileName }
+        val format = VideoFormat.fromFileNameOrMime(displayName.orEmpty(), resolvedMime)
 
         var width = 0
         var height = 0
         var durationMs = 0L
+        var embeddedTitle: String? = null
         var thumbPath: String? = null
 
         val retriever = MediaMetadataRetriever()
@@ -195,6 +224,8 @@ class LocalVideoScanner(private val context: Context) {
             width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
             height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
             durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            embeddedTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                ?.takeIf { it.isNotBlank() }
             val frameTimeUs = if (durationMs > 2000L) 1_500_000L else 0L
             val bitmap = retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             if (bitmap != null) {
@@ -203,6 +234,19 @@ class LocalVideoScanner(private val context: Context) {
             }
         }
         runCatching { retriever.release() }
+
+        val bestEmbedded = embeddedTitle?.takeUnless { VideoTitleFormatter.isNumericOrGeneratedTitle(it) }
+            ?: mediaStoreTitle?.takeUnless { VideoTitleFormatter.isNumericOrGeneratedTitle(it) }
+
+        val title = VideoTitleFormatter.resolveMovieTitle(
+            embeddedTitle = bestEmbedded,
+            rawFileName = displayName,
+            folderName = folderName,
+            format = format,
+        )
+
+        val resolvedFileName = displayName?.takeIf { !it.isBlank() }
+            ?: "${title.replace(Regex("[/\\\\:*?\"<>|]"), "_")}.${format.ext.lowercase()}"
 
         val id = "local_${sha256(uri.toString()).take(16)}"
         return VideoItem(

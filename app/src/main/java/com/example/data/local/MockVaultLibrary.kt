@@ -97,8 +97,8 @@ object MockVaultLibrary {
         ),
         VideoItem(
             id = "mock_gate_briefing_sd",
-            title = "Guild Briefing Tape 04",
-            fileName = "Guild_Briefing_Tape_04.avi",
+            title = "Guild Briefing Tape",
+            fileName = "Guild_Briefing_Tape.avi",
             folderName = "Archives",
             format = VideoFormat.AVI,
             uriString = "mock://guild_briefing_04",
@@ -135,7 +135,7 @@ object MockVaultLibrary {
         Triple("Jeju Island Red Gate", VideoFormat.MKV, Pair(3840, 2160) to 2_890_000_000L),
         Triple("Igris Duel Cut", VideoFormat.MP4, Pair(2560, 1440) to 980_000_000L),
         Triple("Abyssal Subway Scout", VideoFormat.MOV, Pair(1920, 1080) to 410_000_000L),
-        Triple("Demon Castle Floor 75", VideoFormat.MKV, Pair(1280, 720) to 168_000_000L),
+        Triple("Demon Castle Citadel", VideoFormat.MKV, Pair(1280, 720) to 168_000_000L),
         Triple("Hunter Exam Archive", VideoFormat.AVI, Pair(854, 480) to 38_000_000L),
     )
 
@@ -148,10 +148,10 @@ object MockVaultLibrary {
 
     fun createSimulatedDownload(counter: Int): VideoItem {
         val template = simulatedDrops[counter % simulatedDrops.size]
-        val title = "${template.first} #${counter + 1}"
+        val title = template.first
         val format = template.second
         val (dims, size) = template.third
-        val safeFile = "${title.replace(' ', '_').replace("#", "")}.${format.ext.lowercase()}"
+        val safeFile = "${title.replace(' ', '_')}.${format.ext.lowercase()}"
         return VideoItem(
             id = "mock_drop_${System.currentTimeMillis()}_$counter",
             title = title,

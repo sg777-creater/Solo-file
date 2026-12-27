@@ -80,6 +80,7 @@ import com.example.data.model.VaultFormatters
 import com.example.data.model.VideoFormat
 import com.example.data.model.VideoItem
 import com.example.data.model.VideoRank
+import com.example.data.model.VideoTitleFormatter
 import com.example.data.model.ViewMode
 import com.example.ui.VaultUiState
 import com.example.ui.components.LightningBorderCard
@@ -767,10 +768,19 @@ private fun VideoListCard(
 
             Spacer(modifier = Modifier.width(10.dp))
 
+            val cleanTitle = VideoTitleFormatter.displayTitle(video)
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                Text(
+                    text = cleanTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = HoloWhite,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -782,14 +792,6 @@ private fun VideoListCard(
                         color = CyanBright,
                     )
                 }
-                Text(
-                    text = video.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = HoloWhite,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
                 Text(
                     text = "${video.folderName} • ${VaultFormatters.formatBytes(video.sizeBytes)}",
                     style = MaterialTheme.typography.bodySmall,
@@ -875,7 +877,17 @@ private fun VideoGridCard(
                     )
                 }
             }
+            val cleanTitle = VideoTitleFormatter.displayTitle(video)
             Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = cleanTitle,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp),
+                color = HoloWhite,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -888,14 +900,6 @@ private fun VideoGridCard(
                     color = CyanBright,
                 )
             }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = video.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp),
-                color = HoloWhite,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
